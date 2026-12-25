@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A cross-platform Minecraft launcher written in C++20 / Qt 6, centered on the lightweight command-line frontend `mlc` (RSS ~4MB) — suitable for desktops, servers, and headless environments.
+A cross-platform Minecraft launcher written in Rust, centered on the lightweight single-file command-line frontend `mlc` — suitable for desktops, servers, and headless environments. The earlier C++/Qt 6 implementation is kept under `cpp/` as a frozen behavioral reference.
 
 ## Repository layout (swapped 2026-11-14)
 
@@ -22,24 +22,22 @@ MLC/
 ## Features
 
 - **CLI first**: modpack import, instance management, version download, and game launch all work in a terminal; interactive pickers and wizards on TTY (create-vite style)
-- **Modpack import**: CurseForge / Modrinth / MultiMC / HMCL / PCL launcher packs / compressed `.minecraft` / plain mod packs; automatic download of game files, modloaders (Forge / NeoForge / Fabric), and mods
+- **Modpack import**: CurseForge / compressed `.minecraft` / plain mod packs, with automatic download of game files, modloaders (Forge / NeoForge / Fabric) and mods; HMCL / MultiMC / MCBBS / Modrinth / LauncherPack types are detected, but their installers are not yet ported to the Rust CLI
 - **Isolated instances**: each instance gets its own directory; `.incomplete` marker + full rollback on failure — no half-installed instances
 - **Vanilla download**: install any MC version with one command (latest release by default); re-running verifies and repairs
 - **Java management**: detects system Java, picks per MC version compatibility matrix, auto-downloads JRE from Adoptium when missing
 - **Player profiles**: multiple offline player profiles (name / avatar / skin type) with interactive add/edit/remove/select; authlib-injector external login (e.g. LittleSkin) with encrypted, persisted sessions auto-refreshed online at launch
 - **Launch stability**: automatic memory sizing (50% of available RAM, capped at 16G), GC tiers, auto-fix for fcitx/ibus XIM crashes (GLFW 3.4 replacement), full launch logs on disk
 - **Local server hosting**: install and run vanilla/Forge/Fabric/NeoForge servers with two commands (`server-install`/`server-start`), console attached, headless-friendly
-- **QML GUI** (development paused — see below): source retained, not shipped in release packages
+- **GUI** (not started yet): the QML GUI under `cpp/gui/` is frozen as a behavioral baseline; the future GUI will be written in Rust with Reta
 
-> **GUI development status: PAUSED (2026-11-14)**
+> **GUI status (2026-11-14 decision)**
 >
-> The graphical front-end (the QML app under `gui/`, binary name `mlc-gui`) is currently **on hold**. Focus is on the CLI and the SDK.
+> The graphical front-end (the QML app under `cpp/gui/`, binary name `mlc-gui`) is **frozen**: no new features, kept as the behavioral/visual baseline for the upcoming Rust GUI. Current focus is the CLI and the SDK.
 >
-> - **Not part of the release pipeline**: `make package-tar` / `release.sh` only package the command-line `mlc`. Prebuilt packages do **not** contain `mlc-gui`, so regular users cannot install it.
-> - **Source-only**: developers can still build and run it locally with `make run`. It is a test-version UI (basic scaffolding for Launch / Download / Settings / More pages).
-> - **Paused, not abandoned**: all QML, components, and the C++ bridge layer stay in the repo and can be resumed at any time.
->
-> Before resuming, the zero-dependency distribution problem must be solved first (see the "GUI 开发暂停" section in `CLAUDE.md`): `bundle-dist.sh` currently bundles only `plugins/tls/` — no Qt **platform plugins** (`platforms/`), no Wayland shell-integration plugins, and no QML modules. Packaging the GUI as-is would fail to start with "no Qt platform plugin could be initialized".
+> - **Not part of the release pipeline**: `release.sh` / CI only package the command-line `mlc`. Prebuilt packages do **not** contain `mlc-gui`.
+> - **Rust + Reta**: the GUI will be rewritten in Rust (framework Reta), which is still under development — it is scheduled last and proceeds only after a feasibility spike (window creation on X11/Wayland, CJK rendering, complex layout, static linking).
+> - **Zero Qt dependency**: the old QML build could not be packaged for release — `bundle-dist.sh` bundled no Qt platform plugins, Wayland integration plugins or QML modules.
 >
 > For everyday use, stick to the CLI: run `mlc help` for all commands.
 
@@ -47,7 +45,7 @@ MLC/
 
 ### One-liner (recommended)
 
-Official prebuilt package (embedded CurseForge key — the full experience), for x86_64 (amd64) and macOS (Apple Silicon). Linux aarch64 users: build from source below (Qt has no official 6.11 Linux ARM64 packages, so no prebuilt for now):
+Official prebuilt packages: Linux x86_64 (built locally by `release.sh`, with embedded CurseForge key — the full experience), plus Linux aarch64, Windows x86_64 and macOS (Apple Silicon / Intel) built by CI:
 
 ```bash
 curl -fsSL https://github.com/recallrw80-afk/MLC/releases/latest/download/install.sh | bash
@@ -56,6 +54,8 @@ curl -fsSL https://github.com/recallrw80-afk/MLC/releases/latest/download/instal
 In China, the source falls back automatically — GitHub first, Gitee mirror on failure; no flags needed (add `--beta` for pre-releases).
 
 > The Gitee mirror ships prebuilt binaries only (no source archives, no source builds). To build from source, clone from GitHub: `git clone https://github.com/recallrw80-afk/MLC.git`
+>
+> `install.sh` auto-detects the platform: Linux x86_64 / aarch64 and macOS Apple Silicon. **Intel Macs** should download `mlc-macos-x86_64.tar.xz` from Releases manually and put `mlc` on `PATH`.
 
 To install the latest **pre-release** (Beta): `latest` never points at pre-releases, so fetch install.sh from the tag URL and pass `--beta`:
 
@@ -69,33 +69,39 @@ Or grab the tarball from [Releases](https://github.com/recallrw80-afk/MLC/releas
 
 ### Build from source
 
-For hacking/custom builds. Note: locally built packages do not embed a CF key (CurseForge falls back to the MCIM mirror); use the official package for the full experience.
+For hacking/custom builds. Note: locally built binaries do not embed a CF key unless you put one in `.env` at the repo root (CurseForge falls back to the MCIM mirror); use the official package for the full experience.
 
 ```bash
 git clone https://github.com/recallrw80-afk/MLC.git
-cd MLC/cpp
-make install        # build Release → zero-dependency package → install to ~/.local
+cd MLC
+cargo build --release -p mlc    # single-file binary: target/release/mlc
 ```
 
-Requirements: Qt 6.11+ (Core/Network), CMake 3.16+, Ninja, a C++20 compiler, nlohmann-json 3.11+, ZLIB. Qt prefix defaults to `$HOME/Qt/6.11.1/gcc_64`; override with `make install QT_PREFIX=/path/to/Qt/6.x/gcc_64`.
+Requirements: Rust 1.100.0 (rustup selects it automatically via `rust-toolchain.toml`), CMake and a C compiler (the rustls provider `aws-lc-rs` builds C code). No Qt is needed. To build the frozen C++/Qt implementation instead, see `cpp/` (`cd cpp && make install`).
 
-To install a package built on another machine: `bash cpp/cli/install.sh mlc-linux-<arch>.tar.xz`.
+A binary built on another machine is a single `mlc` file — copy it onto your `PATH`. `mlc update` / `mlc uninstall` only act on copies installed under `~/.local/lib/mlc/` (by `install.sh`).
 
 ### Update & uninstall
 
 ```bash
 mlc update         # check GitHub Releases and update in place (install.sh-installed copies only)
 mlc uninstall      # uninstall (clears the game folder)
-mlc uninstall -r   # uninstall but keep game folder contents
+mlc uninstall -k   # uninstall but keep game folder contents (--keep)
 ```
 
 ### Common build targets
 
 ```bash
-cd cpp              # the C++ project lives in cpp/ (the Rust main line builds from the repo root)
+# Rust main line (repo root)
+cargo build --release -p mlc   # release single-file binary: target/release/mlc
+cargo test --workspace         # all tests (local HTTP mocks, no network)
+./target/debug/mlc test        # offline full self-check
+
+# Frozen C++/Qt implementation (reference only)
+cd cpp
 make cli            # build mlc + libmlccore.so (Debug)
 make package-tar    # zero-dependency tarball at cpp/cli/dist/mlc-linux-<arch>.tar.xz
-make run            # build & launch the QML GUI (dev on hold; source-only, binary name mlc-gui)
+make run            # build & launch the QML GUI (frozen; binary name mlc-gui)
 ```
 
 ## Quick start
@@ -112,12 +118,12 @@ mlc mc-install        # latest release
 mlc launch 1.20.1
 ```
 
-See [cpp/cli/README.md](cpp/cli/README.md) for the full command reference. Every command accepts `-h` for detailed parameter help (e.g. `mlc inpack -h`); `mlc help` lists all commands.
+Run `mlc help` for the command list; every command accepts `-h` for detailed parameter help (e.g. `mlc inpack -h`). The legacy C++-era command reference lives in [cpp/cli/README.md](cpp/cli/README.md) and only partly applies to the Rust CLI.
 
 ## Docs
 
-- [cpp/cli/README.md](cpp/cli/README.md) — CLI command reference, directory layout, FAQ
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development conventions and contribution guide
+- [cpp/cli/README.md](cpp/cli/README.md) — legacy C++-era CLI reference (frozen)
 
 ## Contributing
 
@@ -133,7 +139,8 @@ Issues and PRs are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) befor
 
 - [Plain Craft Launcher (PCL)](https://github.com/Hex-Dragon/PCL2) — implementation ideas reference
 - [PCL Community Edition](https://github.com/PCL-Community/PCL2-CE) — selected solutions reference (e.g. the MCIM mirror)
-- Qt, nlohmann-json, zlib, Adoptium, BMCLAPI/MCIM mirrors, and other upstream projects
+- Rust crates (clap, tokio, reqwest/rustls, inquire, zip, …), Adoptium, BMCLAPI/MCIM mirrors, and other upstream projects
+- Legacy C++ build: Qt, nlohmann-json, zlib
 
 ## License
 
